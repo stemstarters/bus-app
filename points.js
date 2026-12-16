@@ -563,7 +563,10 @@ export function mountHousePoints(ctx, code, pin, host, { onBadPin, isVisible }) 
 
     function paint() {
       const x = cur(), hx = look(x);
-      openModal(`<div class="stack hp-houses-modal">
+      const root = document.getElementById("hm-root");
+      if (!root) return;
+      const box = root.closest(".modal"), top = box ? box.scrollTop : 0;
+      root.innerHTML = `
         <h2>Houses and mascots</h2>
         <div class="hp-hm">
           <div class="hp-hm-list">
@@ -593,9 +596,10 @@ export function mountHousePoints(ctx, code, pin, host, { onBadPin, isVisible }) 
             ${draft.length > 1 ? `<div class="row">${groupsIn(x.id) ? `<span class="muted small">To remove this house, move or delete its groups first.</span>` : `<button class="btn small danger" id="hm-del">Remove this house</button>`}</div>` : ""}
           </div>
         </div>
-        <div class="row"><button class="btn primary" id="hm-save">Save houses</button><button class="btn" data-close>Cancel</button></div>
-      </div>`);
+        <div class="row"><button class="btn primary" id="hm-save">Save houses</button><button class="btn" id="hm-cancel">Cancel</button></div>`;
+      if (box) box.scrollTop = top;
       const q = (id) => document.getElementById(id);
+      q("hm-cancel").onclick = closeModal;
       q("hm-name").oninput = (e) => { x.name = e.target.value; const it = document.querySelector(`[data-sel="${x.id}"] span`); if (it) it.textContent = e.target.value; };
       document.querySelectorAll("[data-sel]").forEach((b) => (b.onclick = () => { sel = b.dataset.sel; paint(); }));
       document.querySelectorAll("[data-color]").forEach((b) => (b.onclick = () => { x.color = b.dataset.color; paint(); }));
@@ -623,6 +627,7 @@ export function mountHousePoints(ctx, code, pin, host, { onBadPin, isVisible }) 
         setHouses(out); closeModal(); toast("Houses saved."); load();
       };
     }
+    openModal(`<div class="stack hp-houses-modal" id="hm-root"></div>`);
     paint();
   }
 
