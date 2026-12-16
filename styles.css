@@ -619,3 +619,4 @@ table.data .mono { font: 800 1rem var(--head); letter-spacing: .12em; color: #13
 }
 .hp-title { display: inline-flex; align-items: center; gap: 16px; }
 .hp a.btn, .hp-print a.btn { text-decoration: none; display: inline-flex; align-items: center; }
+a.btn { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
