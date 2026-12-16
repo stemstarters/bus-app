@@ -1,10 +1,12 @@
 import { CONFIG } from "./config.js";
+import { renderPoints, livePointsApi, demoPointsApi } from "./points.js";
 
 /* =====================================================================
    Dismissal Magic — one page, three screens:
      /               → home (create a school / enter a code)
      /CODE           → classroom screen
      /CODE/admin     → School Dashboard (PIN)
+     /CODE/points…   → House Points (see points.js)
    ===================================================================== */
 
 const $app = document.getElementById("app");
@@ -49,7 +51,11 @@ function route() {
   if (DEMO_ROUTE) return { demo: true, view: (parts[1] || "").toLowerCase() };
   if (!code && parts[0]) {
     const c = extractCode("/" + parts[0]);
-    if (c) { code = c; admin = admin || /^admin$/i.test(parts[1] || ""); }
+    if (c) {
+      code = c; admin = admin || /^admin$/i.test(parts[1] || "");
+      // /CODE/points, /CODE/points/admin, /CODE/points/<group>, /CODE/points/print/<group>
+      if (/^points$/i.test(parts[1] || "")) return { code, points: true, pview: parts[2] || "", pid: parts[3] || "", week: params.get("w") || "" };
+    }
   }
   // /account — sign in and "My schools" (checked before the #hash, which may hold a sign-in token)
   if (!code && /^account$/i.test(parts[0] || "")) return { account: true, next: params.get("next") || "" };
@@ -562,6 +568,7 @@ async function makeSupabaseApi() {
     addAdmin: (code, email) => rpc("bus_add_admin", { p_code: code, p_email: email }),
     removeAdmin: (code, email) => rpc("bus_remove_admin", { p_code: code, p_email: email }),
     schoolAccess: (code) => rpc("bus_school_access", { p_code: code }),
+    ...livePointsApi(rpc),
     // Stripe: returns { ok, url } to send the owner to checkout or the billing portal.
     async billing(action, code) {
       const { data, error } = await sb.functions.invoke("dm-billing", { body: { action, code } });
@@ -744,8 +751,10 @@ async function boot() {
   closeModal();
   if (!api) api = DEMO ? makeDemoApi() : await makeSupabaseApi().catch((e) => { console.error(e); return null; });
   if (!api) { $app.innerHTML = `<div class="center-card card"><h2>Couldn't load</h2><p>Check your internet connection and refresh.</p></div>`; return; }
+  if (DEMO && !api.hpHouses) Object.assign(api, demoPointsApi(store, (c, p) => api.checkPin(c, p)));
   const r = route();
   if (r.demo) return renderDemo(r.view);
+  if (r.points) return renderPoints(pointsCtx(), r);
   if (r.account) return renderAccount(r.next);
   if (r.owner) return renderOwner();
   if (!r.code) {
@@ -756,6 +765,15 @@ async function boot() {
   }
   if (r.admin) return renderAdmin(r.code);
   return renderDisplay(r.code);
+}
+
+// What House Points (points.js) borrows from this file.
+function pointsCtx() {
+  return {
+    $app, api, store, sess, esc, headBlock, applyTheme, THEMES, ERRORS, demoBanner,
+    openModal, closeModal, confirmModal, toast, go, getSchool: (c) => api.getSchool(c),
+    setCleanup: (fn) => { cleanup = fn; },
+  };
 }
 
 function demoBanner() {
@@ -1523,6 +1541,7 @@ function adminPanel(code, pin) {
         ${headBlock({ compact: true, pill: `<span id="live-dot" class="live-dot live"></span> School Dashboard · ${esc(code)}`, title: "", titleId: "a-title", right: `<div class="row">
             <button class="btn small light" id="a-home">← Home</button>
             <button class="btn small light" id="a-share">Share links</button>
+            <a class="btn small light" id="a-points" href="/${esc(code)}/points/admin">House Points</a>
             <button class="btn small light" id="a-settings">Settings</button>
             <button class="btn small light" id="a-out">Sign out</button>
           </div>` })}
@@ -1543,6 +1562,7 @@ function adminPanel(code, pin) {
     if (DEMO_ROUTE) {
       // Practice school: no sharing or signing out; "home" goes back to the demo page.
       document.getElementById("a-share").hidden = true;
+      document.getElementById("a-points").hidden = true;
       document.getElementById("a-out").hidden = true;
       homeBtn.hidden = window.self !== window.top;
       homeBtn.textContent = "← Back to demo";
