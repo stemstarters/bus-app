@@ -2,7 +2,7 @@
    House Points — part of Dismissal Magic
      /CODE/points            → pick your house, then your group
      /CODE/points/<group>    → kid page: tap your name, type your points
-     /CODE/points/admin      → group leaders (school PIN): groups, kids, max points
+     /CODE/points/admin      → goes to the House Points tab of the School Dashboard
      /CODE/points/print/<g>  → printable "still missing points" list
    Five houses. One entry per kid per week, up to the week's max.
    ===================================================================== */
@@ -199,7 +199,8 @@ const initials = (n) => String(n).split(/\s+/).filter(Boolean).slice(0, 2).map((
 /* ================================ ROUTER ================================ */
 export function renderPoints(ctx, r) {
   const view = (r.pview || "").toLowerCase();
-  if (view === "admin") return leaderGate(ctx, r.code, () => leaderPanel(ctx, r.code));
+  // Group leaders now use the House Points tab of the School Dashboard.
+  if (view === "admin") { ctx.sess.set("dmtab:" + r.code, "points"); return ctx.go(`/${r.code}/admin`, true); }
   if (view === "print") return leaderGate(ctx, r.code, () => printView(ctx, r.code, r.pid, r.week));
   if (view) return kidPage(ctx, r.code, r.pview);
   return pickGroup(ctx, r.code);
@@ -225,7 +226,7 @@ async function pickGroup(ctx, code) {
     $app.innerHTML = `${demoBanner()}
       <div class="page hp">
         ${headBlock({ compact: true, pill: `House Points${name ? " · " + esc(name) : ""}`, title: house ? `${esc(h.name)}: pick your group` : "Pick your house",
-          right: house ? `<button class="btn small light" id="hp-back">← Houses</button>` : `<a class="btn small light" href="/${esc(code)}/points/admin">Group leaders</a>` })}
+          right: house ? `<button class="btn small light" id="hp-back">← Houses</button>` : `<a class="btn small light" href="/${esc(code)}/admin">Group leaders</a>` })}
         ${!r.enabled ? `<div class="message">${r.groups.length ? HP_ERRORS.points_off : "House Points isn't set up yet. A group leader can set it up with the school PIN."}</div>` : ""}
         ${!house && lastGroup ? `<a class="hp-again card" href="/${esc(code)}/points/${esc(lastGroup.id)}">${mascot(houseOf(lastGroup.house), 52)}<span><b>Open ${esc(houseOf(lastGroup.house).name)} · ${esc(lastGroup.name)} again</b><span class="muted small">Last used on this computer</span></span></a>` : ""}
         ${!house ? `<div class="hp-houses">${HOUSES.map((x, i) => {
@@ -381,116 +382,96 @@ function leaderGate(ctx, code, then) {
 }
 const pinOf = (ctx, code) => ctx.sess.get("buspin:" + code) || ctx.store.get("buspin:" + code);
 
-/* ------------------------------ leader panel ----------------------------- */
-async function leaderPanel(ctx, code) {
-  const { $app, esc, headBlock, applyTheme, THEMES, api, store, sess, demoBanner, openModal, closeModal, confirmModal, toast, go } = ctx;
-  applyTheme(THEMES.STEMstarters);
-  document.title = "House Points — group leaders";
-  const pin = pinOf(ctx, code);
-  let d = null, week = null, open = new Set(), timer = null, maxDraft = null;
-  ctx.setCleanup(() => clearInterval(timer));
-  const signOut = () => { sess.del("buspin:" + code); store.del("buspin:" + code); clearInterval(timer); go(`/${code}/points/admin`); };
+/* -------------- House Points tab inside the School Dashboard ------------- */
+// Mounted by app.js's adminPanel into the "House Points" tab. The Dashboard
+// already checked the school PIN, so there is no second sign-in here.
+export function mountHousePoints(ctx, code, pin, host, { onBadPin, isVisible }) {
+  const { esc, api, openModal, closeModal, confirmModal, toast } = ctx;
+  let d = null, week = null, maxDraft = null, stopped = false;
+  const fail = (r) => toast(HP_ERRORS[r?.error] || ctx.ERRORS[r?.error] || ctx.ERRORS.network);
 
   async function load() {
+    if (stopped) return;
     const r = await api.hpAdminGet(code, pin, week);
+    if (stopped) return;
     if (!r?.ok) {
-      if (r?.error === "bad_pin" || r?.error === "locked") return signOut();
-      toast(HP_ERRORS[r?.error] || ctx.ERRORS[r?.error] || ctx.ERRORS.network);
+      if (r?.error === "bad_pin" || r?.error === "locked") return onBadPin();
+      host.innerHTML = `<div class="card"><p>${esc(HP_ERRORS[r?.error] || ctx.ERRORS[r?.error] || ctx.ERRORS.network)}</p><button class="btn small" id="hp-retry">Try again</button></div>`;
+      host.querySelector("#hp-retry").onclick = load;
       return;
     }
     d = r;
     if (maxDraft == null) maxDraft = d.max;
     draw();
   }
-  const fail = (r) => toast(HP_ERRORS[r?.error] || ctx.ERRORS[r?.error] || ctx.ERRORS.network);
 
   function draw() {
-    if (document.querySelector(".modal-back")) return;
+    if (document.querySelector(".modal-back")) return; // don't redraw under an open window
     const isThis = d.week_start === d.this_week;
     const all = d.groups.flatMap((g) => g.students);
     const doneAll = all.filter((s) => s.points != null).length;
-    $app.innerHTML = `${demoBanner()}
-      <div class="page hp hp-admin">
-        ${headBlock({ compact: true, pill: `House Points · Group leaders · ${esc(code)}`, title: "House Points",
-          right: `<div class="row">
-            <a class="btn small light" href="/${esc(code)}/points">Kid pages</a>
-            <a class="btn small light" href="/${esc(code)}/admin">School Dashboard</a>
-            <button class="btn small light" id="hp-out">Sign out</button></div>` })}
-        ${!d.enabled ? `<div class="message">House Points is turned off, so kid pages are closed. <button class="btn small" id="hp-on">Turn it on</button></div>` : ""}
-        <div class="hp-admin-top">
-          <section class="card hp-max">
-            <h2>Most points per student</h2>
-            <p class="muted small">Kids can't type a number higher than this on the number pad.</p>
-            <div class="row nowrap hp-stepper">
-              <button class="icon-btn" id="mx-down" aria-label="Lower the max">−</button>
-              <input id="mx" type="number" inputmode="numeric" min="1" max="999" value="${maxDraft}" aria-label="Most points per student" />
-              <button class="icon-btn" id="mx-up" aria-label="Raise the max">+</button>
-            </div>
-            <label>For
-              <select id="mx-scope">
-                <option value="week"${d.week_max_set ? " selected" : ""}>This week only (${esc(weekLabel(d.this_week))})</option>
-                <option value="always"${d.week_max_set ? "" : " selected"}>Every week until I change it</option>
-              </select></label>
-            <button class="btn primary" id="mx-save">Save max</button>
-            <p class="muted small">Right now: up to <b>${d.max}</b> this week${d.week_max_set ? ` (normally ${d.max_default})` : ""}.</p>
-          </section>
-          <section class="card hp-week">
-            <h2>Week</h2>
-            <div class="row nowrap hp-weekpick">
-              <button class="icon-btn" id="wk-prev" aria-label="Previous week">‹</button>
-              <div class="hp-weeklabel"><b>${esc(weekLabel(d.week_start))}</b><span class="muted small">${isThis ? "This week" : "Past week"}</span></div>
-              <button class="icon-btn" id="wk-next" aria-label="Next week" ${isThis ? "disabled" : ""}>›</button>
-            </div>
-            <p class="hp-big"><b>${doneAll}</b> of ${all.length} kids entered</p>
-            <p class="muted small">Each kid gets one entry a week. Use "Open again" if someone made a mistake.</p>
-          </section>
-        </div>
+    host.innerHTML = `
+      ${!d.enabled ? `<div class="message hp-offmsg">House Points is turned off, so kid pages are closed. <button class="btn small" id="hp-on">Turn it on</button></div>` : ""}
+      <div class="hp-bar">
+        <section class="card hp-maxbar">
+          <label for="mx"><b>Most points per kid</b></label>
+          <div class="row nowrap hp-stepper">
+            <button class="icon-btn" id="mx-down" aria-label="Lower the max">−</button>
+            <input id="mx" type="number" inputmode="numeric" min="1" max="999" value="${maxDraft}" />
+            <button class="icon-btn" id="mx-up" aria-label="Raise the max">+</button>
+          </div>
+          <select id="mx-scope" aria-label="How long this max lasts">
+            <option value="week"${d.week_max_set ? " selected" : ""}>this week only</option>
+            <option value="always"${d.week_max_set ? "" : " selected"}>every week</option>
+          </select>
+          <button class="btn small primary" id="mx-save">Save</button>
+        </section>
+        <section class="card hp-weekbar">
+          <button class="icon-btn" id="wk-prev" aria-label="Previous week">‹</button>
+          <div class="hp-weeklabel"><b>Week of ${esc(weekLabel(d.week_start))}</b><span class="muted small">${isThis ? "This week" : "Past week"} · ${doneAll} of ${all.length} kids entered</span></div>
+          <button class="icon-btn" id="wk-next" aria-label="Next week" ${isThis ? "disabled" : ""}>›</button>
+        </section>
+        <a class="btn hp-kidbtn" href="/${esc(code)}/points" target="_blank" rel="noopener">Kid pages ↗</a>
+      </div>
+      <div class="hp-cols">
         ${HOUSES.map((h, hi) => {
           const groups = d.groups.filter((g) => g.house === h.id);
           const pts = groups.reduce((a, g) => a + g.students.reduce((b, s) => b + (s.points || 0), 0), 0);
-          return `<section class="card hp-house-sec" style="--hc:${h.color}">
-            <div class="row spread">
-              <div class="row nowrap">${mascot(h, 56, hi)}<h2>${esc(h.name)}</h2><span class="hp-tag done">${pts} pts</span></div>
-              <button class="btn small" data-add="${h.id}">+ Add a group</button>
-            </div>
-            ${groups.length ? groups.map((g) => {
+          return `<section class="card hp-col" style="--hc:${h.color};--ht:${h.tint}">
+            <div class="hp-col-head">${mascot(h, 46, hi)}<h3>${esc(h.name)}</h3></div>
+            <div class="hp-col-pts">${pts} pts ${isThis ? "this week" : "that week"}</div>
+            ${groups.map((g) => {
               const miss = g.students.filter((s) => s.points == null).length;
-              const isOpen = open.has(g.id);
-              return `<div class="hp-grow">
-                <div class="row spread">
-                  <button class="hp-gname linklike" data-toggle="${esc(g.id)}" aria-expanded="${isOpen}">${isOpen ? "▾" : "▸"} ${esc(g.name)}</button>
-                  <span class="hp-tag ${miss ? "todo" : "done"}">${g.students.length - miss} of ${g.students.length} entered</span>
-                  <div class="row">
-                    <a class="btn small" href="/${esc(code)}/points/${esc(g.id)}" target="_blank" rel="noopener">Kid page ↗</a>
-                    <a class="btn small" href="/${esc(code)}/points/print/${esc(g.id)}${isThis ? "" : "?w=" + d.week_start}" target="_blank" rel="noopener">Print missing</a>
-                    <button class="btn small" data-edit="${esc(g.id)}">Edit</button>
-                  </div>
+              return `<div class="hp-g">
+                <div class="hp-g-top">
+                  <button class="linklike hp-gname" data-entries="${esc(g.id)}" title="See who entered">${esc(g.name)}</button>
+                  <button class="hp-tag ${miss || !g.students.length ? "todo" : "done"}" data-entries="${esc(g.id)}" title="See who entered">${g.students.length - miss} of ${g.students.length}</button>
                 </div>
-                ${isOpen ? `<div class="hp-entries">${g.students.length ? g.students.map((s) => `
-                  <div class="hp-entry"><span>${esc(s.name)}</span>
-                    <span class="hp-tag ${s.points != null ? "done" : "todo"}">${s.points != null ? s.points + " pts" : "Needs points"}</span>
-                    ${s.points != null && isThis ? `<button class="btn small" data-reopen="${esc(s.id)}" data-name="${esc(s.name)}">Open again</button>` : ""}
-                  </div>`).join("") : `<p class="muted">No names yet. Click Edit to add them.</p>`}</div>` : ""}
+                <div class="hp-g-btns">
+                  <a class="btn tiny" href="/${esc(code)}/points/${esc(g.id)}" target="_blank" rel="noopener">Open</a>
+                  <a class="btn tiny" href="/${esc(code)}/points/print/${esc(g.id)}${isThis ? "" : "?w=" + d.week_start}" target="_blank" rel="noopener">Print</a>
+                  <button class="btn tiny" data-edit="${esc(g.id)}">Edit</button>
+                </div>
               </div>`;
-            }).join("") : `<p class="muted">No groups yet.</p>`}
+            }).join("")}
+            <button class="hp-addg" data-add="${h.id}">+ Add a group</button>
           </section>`;
         }).join("")}
-        <section class="card hp-danger">
-          <h2>End of the year</h2>
-          <p class="muted">Clear points when a new year starts. Removing everything also deletes every group and name.</p>
-          <div class="row">
-            ${d.enabled ? `<button class="btn" id="hp-off">Turn House Points off</button>` : ""}
-            <button class="btn danger" id="rs-points">Clear all points</button>
-            <button class="btn danger" id="rs-all">Remove all groups and names</button>
-          </div>
-        </section>
-      </div>`;
-    wire();
+      </div>
+      <details class="card hp-danger">
+        <summary>End of the year, or turning House Points off</summary>
+        <p class="muted">Clear points when a new year starts. Removing everything also deletes every group and name.</p>
+        <div class="row">
+          ${d.enabled ? `<button class="btn" id="hp-off">Turn House Points off</button>` : ""}
+          <button class="btn danger" id="rs-points">Clear all points</button>
+          <button class="btn danger" id="rs-all">Remove all groups and names</button>
+        </div>
+      </details>`;
+    wire(isThis);
   }
 
-  function wire() {
-    const $ = (id) => document.getElementById(id);
-    $("hp-out").onclick = signOut;
+  function wire(isThis) {
+    const $ = (id) => host.querySelector("#" + id);
     const mx = $("mx");
     mx.oninput = () => { maxDraft = parseInt(mx.value, 10) || ""; };
     $("mx-down").onclick = () => { maxDraft = Math.max(1, (parseInt(mx.value, 10) || 1) - 1); mx.value = maxDraft; };
@@ -506,12 +487,30 @@ async function leaderPanel(ctx, code) {
     if ($("hp-off")) $("hp-off").onclick = () => confirmModal("Turn House Points off? Kid pages close until you turn it back on. Nothing is deleted.", "Turn off", async () => { const r = await api.hpSetEnabled(code, pin, false); r?.ok ? load() : fail(r); });
     $("rs-points").onclick = () => confirmModal("Clear every week's points for the whole school? Groups and names stay.", "Clear all points", async () => { const r = await api.hpReset(code, pin, "points"); r?.ok ? (toast("All points cleared."), load()) : fail(r); });
     $("rs-all").onclick = () => confirmModal("Remove every group, every name and all points? This can't be undone.", "Remove everything", async () => { const r = await api.hpReset(code, pin, "everything"); r?.ok ? (toast("Everything removed."), load()) : fail(r); });
-    $app.querySelectorAll("[data-toggle]").forEach((b) => (b.onclick = () => { const id = b.dataset.toggle; open.has(id) ? open.delete(id) : open.add(id); draw(); }));
-    $app.querySelectorAll("[data-add]").forEach((b) => (b.onclick = () => editGroup({ house: b.dataset.add, name: "", students: [] })));
-    $app.querySelectorAll("[data-edit]").forEach((b) => (b.onclick = () => editGroup(d.groups.find((g) => g.id === b.dataset.edit))));
-    $app.querySelectorAll("[data-reopen]").forEach((b) => (b.onclick = () => confirmModal(`Let ${esc(b.dataset.name)} enter points again this week? Their current entry is removed.`, "Open again", async () => {
-      const r = await api.hpReopen(code, pin, b.dataset.reopen); r?.ok ? (toast("Opened. They can enter again."), load()) : fail(r);
-    })));
+    host.querySelectorAll("[data-entries]").forEach((b) => (b.onclick = () => showEntries(d.groups.find((g) => g.id === b.dataset.entries), isThis)));
+    host.querySelectorAll("[data-add]").forEach((b) => (b.onclick = () => editGroup({ house: b.dataset.add, name: "", students: [] })));
+    host.querySelectorAll("[data-edit]").forEach((b) => (b.onclick = () => editGroup(d.groups.find((g) => g.id === b.dataset.edit))));
+  }
+
+  function showEntries(g, isThis) {
+    const h = houseOf(g.house);
+    openModal(`<div class="stack hp-entries-modal">
+      <h2>${esc(h.name)} · ${esc(g.name)}</h2>
+      <p class="muted small">Week of ${esc(weekLabel(d.week_start))}. Each kid gets one entry a week. Use "Open again" if someone made a mistake.</p>
+      <div class="hp-entries">${g.students.length ? g.students.map((s) => `
+        <div class="hp-entry"><span>${esc(s.name)}</span>
+          <span class="hp-tag ${s.points != null ? "done" : "todo"}">${s.points != null ? s.points + " pts" : "Needs points"}</span>
+          ${s.points != null && isThis ? `<button class="btn small" data-reopen="${esc(s.id)}" data-name="${esc(s.name)}">Open again</button>` : `<span></span>`}
+        </div>`).join("") : `<p class="muted">No names yet. Click Edit to add them.</p>`}</div>
+      <div class="row"><button class="btn" data-close>Done</button></div>
+    </div>`);
+    document.querySelectorAll("[data-reopen]").forEach((b) => (b.onclick = async () => {
+      const r = await api.hpReopen(code, pin, b.dataset.reopen);
+      if (!r?.ok) return fail(r);
+      toast(`${b.dataset.name} can enter again.`);
+      const s = g.students.find((x) => x.id === b.dataset.reopen); if (s) s.points = null;
+      closeModal(); showEntries(g, isThis); load();
+    }));
   }
 
   function editGroup(g) {
@@ -546,7 +545,6 @@ async function leaderPanel(ctx, code) {
       const house = document.getElementById("g-house").value;
       const r = await api.hpSaveGroup(code, pin, { id: g.id || null, house, name: document.getElementById("g-name").value, sort: g.sort ?? sameHouse + 1, students });
       if (!r?.ok) { document.getElementById("g-err").textContent = HP_ERRORS[r?.error] || ctx.ERRORS[r?.error] || ctx.ERRORS.network; return; }
-      open.add(r.id);
       closeModal(); toast("Group saved."); load();
     };
     const del = document.getElementById("g-del");
@@ -555,9 +553,10 @@ async function leaderPanel(ctx, code) {
     }); };
   }
 
-  $app.innerHTML = `<div class="loading">⭐ Loading…</div>`;
-  await load();
-  timer = setInterval(() => { if (!document.hidden && !week) load(); }, 30000);
+  host.innerHTML = `<div class="loading">⭐ Loading…</div>`;
+  load();
+  const timer = setInterval(() => { if (!document.hidden && !week && isVisible()) load(); }, 30000);
+  return { refresh: load, stop: () => { stopped = true; clearInterval(timer); } };
 }
 
 /* -------------------------------- printout ------------------------------ */
@@ -594,6 +593,6 @@ async function printView(ctx, code, groupId, wk) {
       <p class="hp-print-foot">Printed from House Points · ${esc(new Date().toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }))}</p>
     </div>`;
   document.getElementById("pr-go").onclick = () => window.print();
-  document.getElementById("pr-close").onclick = () => { window.close(); setTimeout(() => ctx.go(`/${code}/points/admin`), 200); };
+  document.getElementById("pr-close").onclick = () => { window.close(); setTimeout(() => ctx.go(`/${code}/admin`), 200); };
   void toast;
 }
