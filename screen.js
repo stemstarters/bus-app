@@ -8,7 +8,7 @@
      • Announcements (big slide + a ticker along the bottom)
      • Dismissal Magic for one grade (or all) from a set time to the end of the day
    ===================================================================== */
-import { HOUSES } from "./points.js";
+import { HOUSES, loadHouses, mascotArt } from "./points.js";
 
 export const SCREEN_DEFAULTS = {
   show: { news: true, points: true, announcements: true, dismissal: true },
@@ -94,6 +94,7 @@ export async function renderScreen(ctx, code) {
       api.getSchool(code).catch(() => null),
       api.screenGet(code).catch(() => null),
       api.hpTotals ? api.hpTotals(code).catch(() => null) : null,
+      loadHouses(api, code),
     ]);
     if (!s || c?.ok === false) { $app.innerHTML = `<div class="center-card card"><h2>${esc(ERRORS.not_found)}</h2></div>`; return false; }
     school = s; cfg = withDefaults(c?.data); totals = t?.ok && t.enabled ? t.totals : null;
@@ -158,7 +159,7 @@ export async function renderScreen(ctx, code) {
       main.innerHTML = `<div class="tv-card tv-points">${rows.map(({ h, n }, i) => `
         <div class="tv-prow" style="--hc:${h.color};--ht:${h.tint}">
           <span class="tv-rank">${i + 1}</span>
-          <span class="tv-hdot"><svg viewBox="0 0 48 48" fill="none" stroke="${h.dark}" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${h.d}"/></svg></span>
+          <span class="tv-hdot" aria-hidden="true">${mascotArt(h)}</span>
           <span class="tv-hname">${esc(h.name)}</span>
           <span class="tv-bar"><span style="width:${Math.round((n / top) * 100)}%"></span></span>
           <b class="tv-pts">${n.toLocaleString()}</b>
@@ -236,7 +237,7 @@ export function mountScreenTab(ctx, code, pin, host, { onBadPin }) {
         ${toggle("news", "Morning news", "A YouTube, Google Drive or Google Slides link", `
           <input id="sc-news" type="url" placeholder="Paste the news link" value="${esc(cfg.news_url)}" />
           <div class="row sc-times"><label>From <input type="time" id="sc-ns" value="${esc(cfg.news_start)}" /></label><label>to <input type="time" id="sc-ne" value="${esc(cfg.news_end)}" /></label></div>`)}
-        ${toggle("points", "House Points standings", "This week's totals for the five houses")}
+        ${toggle("points", "House Points standings", "This week's totals for each house")}
         ${toggle("announcements", "Announcements", "A slide, plus a ticker along the bottom")}
         ${toggle("dismissal", "Dismissal Magic", "Takes over the TV until the end of the day", `
           <div class="row sc-times"><label>Starts at <input type="time" id="sc-ds" value="${esc(cfg.dismissal_start)}" /></label>

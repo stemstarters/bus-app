@@ -7,18 +7,42 @@
    Five houses. One entry per kid per week, up to the week's max.
    ===================================================================== */
 
-export const HOUSES = [
-  { id: "phoenixes", name: "Phoenixes", color: "#F2793A", tint: "#FFEDE2", dark: "#A3420F",
-    d: "M24 42c-9 0-14-7-12-15 1-5 5-7 6-12 3 4 2 8 5 10 1-6 4-11 9-15 0 7 6 11 6 19 0 8-6 13-14 13z" },
-  { id: "falcons", name: "Falcons", color: "#4C8DF0", tint: "#E7F1FF", dark: "#1d4e89",
-    d: "M4 18c10-2 16 2 20 8 4-8 12-12 20-10-6 3-9 8-10 14-2 7-8 10-14 8 2-4 1-8-3-11-4-3-9-6-13-9z" },
-  { id: "turtles", name: "Turtles", color: "#2b9348", tint: "#d8f3dc", dark: "#1b4332",
-    d: "M8 30c0-9 7-16 16-16s16 7 16 16zM14 30l4-9h12l4 9M24 14v7M12 30l-3 6M36 30l3 6" },
-  { id: "dolphins", name: "Dolphins", color: "#2FC2A3", tint: "#E1FBF5", dark: "#13806B",
-    d: "M6 30c6-12 20-18 34-12l-6 3c4 2 6 6 6 10-6-4-12-4-18-2-6 2-12 3-16 1zM24 18l4-8 4 9" },
-  { id: "lions", name: "Lions", color: "#F8C631", tint: "#FFF6D6", dark: "#7A5A00",
-    d: "M24 10a14 14 0 1 0 .01 0M18 22h.01M30 22h.01M20 30q4 3 8 0M24 4v4M10 10l3 3M38 10l-3 3M4 24h4M44 24h-4" },
+import { MASCOTS, MASCOT_IDS, mascotSVG, mix } from "./mascots.js";
+
+// Up to 8 houses. Each school can rename them, pick colors, and choose a
+// mascot drawing or upload its own picture (saved in hp_config.houses).
+export const HOUSE_IDS = ["phoenixes", "falcons", "turtles", "dolphins", "lions", "house6", "house7", "house8"];
+export const HOUSE_COLORS = ["#F2793A", "#D7263D", "#FC52B3", "#9246DD", "#6B3FA0", "#4C8DF0", "#1d4e89", "#2FC2A3",
+  "#2b9348", "#4F9D2D", "#F8C631", "#C9A27C", "#8B5A3C", "#7d8597", "#2b2d42"];
+const DEFAULT_HOUSES = [
+  { id: "phoenixes", name: "Phoenixes", color: "#F2793A", mascot: "phoenix" },
+  { id: "falcons", name: "Falcons", color: "#4C8DF0", mascot: "falcon" },
+  { id: "turtles", name: "Turtles", color: "#2b9348", mascot: "turtle" },
+  { id: "dolphins", name: "Dolphins", color: "#2FC2A3", mascot: "dolphin" },
+  { id: "lions", name: "Lions", color: "#F8C631", mascot: "lion" },
 ];
+const okColor = (c) => /^#[0-9a-f]{6}$/i.test(c || "");
+const okImg = (v) => typeof v === "string" && v.length < 60000 && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v);
+function finishHouse(x) {
+  const d = DEFAULT_HOUSES.find((y) => y.id === x.id) || {};
+  const color = okColor(x.color) ? x.color.toUpperCase() : d.color || "#9246DD";
+  return { id: x.id, name: String(x.name || d.name || "House").trim().slice(0, 24) || "House", color,
+    mascot: MASCOTS[x.mascot] ? x.mascot : d.mascot || "bear", img: okImg(x.img) ? x.img : "",
+    tint: mix(color, "#ffffff", 0.85), dark: mix(color, "#000000", 0.4) };
+}
+export const HOUSES = [];
+export function setHouses(list) {
+  const seen = new Set();
+  const src = (Array.isArray(list) ? list : []).filter((x) => x && HOUSE_IDS.includes(x.id) && !seen.has(x.id) && seen.add(x.id));
+  HOUSES.splice(0, HOUSES.length, ...(src.length ? src : DEFAULT_HOUSES).slice(0, 8).map(finishHouse));
+}
+setHouses(null);
+// Fetch this school's houses (names, colors, mascots) before drawing.
+export async function loadHouses(api, code) {
+  const r = api.hpHouseSetup ? await api.hpHouseSetup(code).catch(() => null) : null;
+  if (r?.ok) setHouses(r.houses);
+  return HOUSES;
+}
 const houseOf = (id) => HOUSES.find((h) => h.id === id) || HOUSES[0];
 const TILT = [-6, 5, -4, 6, -3];
 
@@ -30,6 +54,7 @@ const HP_ERRORS = {
   already_entered: "You already entered your points this week.",
   group_invalid: "Give the group a name and pick a house.",
   group_limit: "That's the most groups a school can have.",
+  houses_invalid: "Those houses couldn't be saved. A picture may be too big.",
   max_invalid: "The max must be between 1 and 999.",
   reset_invalid: "That didn't work. Try again.",
 };
@@ -64,6 +89,8 @@ export function livePointsApi(rpc) {
     hpReopen: (code, pin, student) => rpc("hp_admin_reopen", { p_code: code, p_pin: pin, p_student: student }),
     hpSetEnabled: (code, pin, on) => rpc("hp_admin_set_enabled", { p_code: code, p_pin: pin, p_enabled: on }),
     hpReset: (code, pin, what) => rpc("hp_admin_reset", { p_code: code, p_pin: pin, p_what: what }),
+    hpHouseSetup: (code) => rpc("hp_get_house_setup", { p_code: code }),
+    hpSaveHouses: (code, pin, houses) => rpc("hp_admin_save_houses", { p_code: code, p_pin: pin, p_houses: houses }),
   };
 }
 
@@ -82,6 +109,16 @@ export function demoPointsApi(store, checkPin) {
   };
   const active = (g) => g.students.filter((s) => s.active !== false);
   return {
+    async hpHouseSetup(code) {
+      return { ok: true, houses: load(code)?.config.houses || null };
+    },
+    async hpSaveHouses(code, pin, houses) {
+      const r = await pinOk(code, pin);
+      if (!r?.ok) return r;
+      if (!Array.isArray(houses) || !houses.length || houses.length > 8) return { ok: false, error: "houses_invalid" };
+      const db = load(code); db.config.houses = houses; save(code, db);
+      return { ok: true };
+    },
     async hpHouses(code) {
       const db = load(code);
       if (!db) return { ok: true, enabled: false, groups: [] };
@@ -190,9 +227,30 @@ export function demoPointsApi(store, checkPin) {
 }
 
 /* ------------------------------- drawing -------------------------------- */
-function mascot(h, size = 64, i = 0) {
-  return `<span class="hp-mascot" style="--hc:${h.color};--ht:${h.tint};width:${size}px;height:${size}px;transform:rotate(${TILT[i % 5]}deg)" aria-hidden="true">
-    <svg viewBox="0 0 48 48" width="${Math.round(size * 0.56)}" height="${Math.round(size * 0.56)}" fill="none" stroke="${h.dark}" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="${h.d}"/></svg></span>`;
+// The house's mascot in its colored circle: an uploaded picture or one of the drawings.
+export function mascotArt(h) {
+  return h.img ? `<img src="${h.img}" alt="" />` : mascotSVG(h.mascot, h.color, 120);
+}
+export function mascot(h, size = 64) {
+  return `<span class="hp-mascot${h.img ? " pic" : ""}" style="--hc:${h.color};--ht:${h.tint};width:${size}px;height:${size}px" aria-hidden="true">${mascotArt(h)}</span>`;
+}
+// Read an uploaded picture, crop it to a square and shrink it so it can be saved with the school.
+function circlePicture(file, bg) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file), im = new Image();
+    im.onload = () => {
+      const n = 240, c = document.createElement("canvas"); c.width = c.height = n;
+      const g = c.getContext("2d"), side = Math.min(im.width, im.height);
+      g.fillStyle = bg || "#ffffff"; g.fillRect(0, 0, n, n);
+      g.drawImage(im, (im.width - side) / 2, (im.height - side) / 2, side, side, 0, 0, n, n);
+      URL.revokeObjectURL(url);
+      let out = c.toDataURL("image/jpeg", 0.85);
+      if (out.length > 55000) out = c.toDataURL("image/jpeg", 0.6);
+      resolve(out);
+    };
+    im.onerror = () => { URL.revokeObjectURL(url); reject(new Error("bad image")); };
+    im.src = url;
+  });
 }
 const initials = (n) => String(n).split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
 
@@ -212,7 +270,7 @@ async function pickGroup(ctx, code) {
   applyTheme(THEMES.STEMstarters);
   document.title = "House Points";
   $app.innerHTML = `<div class="loading">⭐ Loading…</div>`;
-  const [r, school] = await Promise.all([api.hpHouses(code), api.getSchool(code).catch(() => null)]);
+  const [r, school] = await Promise.all([api.hpHouses(code), api.getSchool(code).catch(() => null), loadHouses(api, code)]);
   if (school?.settings?.theme) applyTheme(school.settings.theme);
   const name = school?.settings?.name || "";
   if (!r?.ok || !school) { $app.innerHTML = `<div class="center-card card"><h2>${esc(ctx.ERRORS[r?.error] || ctx.ERRORS.not_found)}</h2><a href="/">Home</a></div>`; return; }
@@ -256,7 +314,7 @@ async function kidPage(ctx, code, groupId) {
   ctx.setCleanup(() => clearInterval(timer));
 
   async function load() {
-    const r = await api.hpGroup(code, groupId);
+    const [r] = await Promise.all([api.hpGroup(code, groupId), loadHouses(api, code)]);
     if (!r?.ok) {
       clearInterval(timer);
       $app.innerHTML = `<div class="center-card card"><h2>${esc(HP_ERRORS[r?.error] || ctx.ERRORS.network)}</h2><a href="/${esc(code)}/points">Pick a group</a></div>`;
@@ -392,7 +450,7 @@ export function mountHousePoints(ctx, code, pin, host, { onBadPin, isVisible }) 
 
   async function load() {
     if (stopped) return;
-    const r = await api.hpAdminGet(code, pin, week);
+    const [r] = await Promise.all([api.hpAdminGet(code, pin, week), loadHouses(api, code)]);
     if (stopped) return;
     if (!r?.ok) {
       if (r?.error === "bad_pin" || r?.error === "locked") return onBadPin();
@@ -431,6 +489,7 @@ export function mountHousePoints(ctx, code, pin, host, { onBadPin, isVisible }) 
           <div class="hp-weeklabel"><b>Week of ${esc(weekLabel(d.week_start))}</b><span class="muted small">${isThis ? "This week" : "Past week"} · ${doneAll} of ${all.length} kids entered</span></div>
           <button class="icon-btn" id="wk-next" aria-label="Next week" ${isThis ? "disabled" : ""}>›</button>
         </section>
+        <button class="btn hp-kidbtn" id="hp-houses">Houses &amp; mascots</button>
         <a class="btn hp-kidbtn" href="/${esc(code)}/points" target="_blank" rel="noopener">Kid pages ↗</a>
       </div>
       <div class="hp-cols">
@@ -438,7 +497,7 @@ export function mountHousePoints(ctx, code, pin, host, { onBadPin, isVisible }) 
           const groups = d.groups.filter((g) => g.house === h.id);
           const pts = groups.reduce((a, g) => a + g.students.reduce((b, s) => b + (s.points || 0), 0), 0);
           return `<section class="card hp-col" style="--hc:${h.color};--ht:${h.tint}">
-            <div class="hp-col-head">${mascot(h, 46, hi)}<h3>${esc(h.name)}</h3></div>
+            <div class="hp-col-head"><button class="hp-col-edit" data-house-edit="${h.id}" title="Change name, color or mascot">${mascot(h, 46)}</button><h3>${esc(h.name)}</h3></div>
             <div class="hp-col-pts">${pts} pts ${isThis ? "this week" : "that week"}</div>
             ${groups.map((g) => {
               const miss = g.students.filter((s) => s.points == null).length;
@@ -488,8 +547,83 @@ export function mountHousePoints(ctx, code, pin, host, { onBadPin, isVisible }) 
     $("rs-points").onclick = () => confirmModal("Clear every week's points for the whole school? Groups and names stay.", "Clear all points", async () => { const r = await api.hpReset(code, pin, "points"); r?.ok ? (toast("All points cleared."), load()) : fail(r); });
     $("rs-all").onclick = () => confirmModal("Remove every group, every name and all points? This can't be undone.", "Remove everything", async () => { const r = await api.hpReset(code, pin, "everything"); r?.ok ? (toast("Everything removed."), load()) : fail(r); });
     host.querySelectorAll("[data-entries]").forEach((b) => (b.onclick = () => showEntries(d.groups.find((g) => g.id === b.dataset.entries), isThis)));
+    $("hp-houses").onclick = () => editHouses();
+    host.querySelectorAll("[data-house-edit]").forEach((b) => (b.onclick = () => editHouses(b.dataset.houseEdit)));
     host.querySelectorAll("[data-add]").forEach((b) => (b.onclick = () => editGroup({ house: b.dataset.add, name: "", students: [] })));
     host.querySelectorAll("[data-edit]").forEach((b) => (b.onclick = () => editGroup(d.groups.find((g) => g.id === b.dataset.edit))));
+  }
+
+  // Houses: name, color, mascot drawing or uploaded picture. Up to 8.
+  function editHouses(startId) {
+    let draft = HOUSES.map(({ id, name, color, mascot: m, img }) => ({ id, name, color, mascot: m, img }));
+    let sel = draft.find((x) => x.id === startId) ? startId : draft[0].id;
+    const cur = () => draft.find((x) => x.id === sel);
+    const look = (x) => finishHouse(x);
+    const groupsIn = (id) => d.groups.filter((g) => g.house === id).length;
+
+    function paint() {
+      const x = cur(), hx = look(x);
+      openModal(`<div class="stack hp-houses-modal">
+        <h2>Houses and mascots</h2>
+        <div class="hp-hm">
+          <div class="hp-hm-list">
+            ${draft.map((y) => { const hy = look(y); return `<button class="hp-hm-item${y.id === sel ? " on" : ""}" data-sel="${y.id}" style="--hc:${hy.color}">${mascot(hy, 40)}<span>${esc(hy.name)}</span></button>`; }).join("")}
+            ${draft.length < 8 ? `<button class="hp-addg" id="hm-add">+ Add a house</button>` : `<p class="muted small">8 houses is the most.</p>`}
+          </div>
+          <div class="hp-hm-edit" style="--hc:${hx.color}">
+            <div class="hp-hm-top">
+              ${mascot(hx, 112)}
+              <div class="stack">
+                <label class="hp-hm-name"><b>House name</b><input id="hm-name" maxlength="24" value="${esc(x.name)}" /></label>
+                <div class="row nowrap">
+                  <label class="btn small" for="hm-file">Upload a picture</label>
+                  <input id="hm-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden />
+                  ${x.img ? `<button class="btn small" id="hm-noimg">Use a drawing instead</button>` : ""}
+                </div>
+                <p class="muted small">A picture is cropped to the circle.</p>
+              </div>
+            </div>
+            <div><b>Color</b>
+              <div class="hp-hm-colors">${HOUSE_COLORS.map((c) => `<button class="hp-sw${c === hx.color ? " on" : ""}" data-color="${c}" style="background:${c}" aria-label="Color ${c}"></button>`).join("")}
+                <label class="hp-sw-any">Any color <input type="color" id="hm-color" value="${hx.color.toLowerCase()}" /></label></div>
+            </div>
+            <div><b>Mascot</b>${x.img ? ` <span class="muted small">(pick one to use it instead of your picture)</span>` : ""}
+              <div class="hp-hm-grid">${MASCOT_IDS.map((m) => `<button class="hp-hm-m${!x.img && m === x.mascot ? " on" : ""}" data-m="${m}" title="${esc(MASCOTS[m].name)}">${mascotSVG(m, hx.color, 120)}<span>${esc(MASCOTS[m].name)}</span></button>`).join("")}</div>
+            </div>
+            ${draft.length > 1 ? `<div class="row">${groupsIn(x.id) ? `<span class="muted small">To remove this house, move or delete its groups first.</span>` : `<button class="btn small danger" id="hm-del">Remove this house</button>`}</div>` : ""}
+          </div>
+        </div>
+        <div class="row"><button class="btn primary" id="hm-save">Save houses</button><button class="btn" data-close>Cancel</button></div>
+      </div>`);
+      const q = (id) => document.getElementById(id);
+      q("hm-name").oninput = (e) => { x.name = e.target.value; const it = document.querySelector(`[data-sel="${x.id}"] span`); if (it) it.textContent = e.target.value; };
+      document.querySelectorAll("[data-sel]").forEach((b) => (b.onclick = () => { sel = b.dataset.sel; paint(); }));
+      document.querySelectorAll("[data-color]").forEach((b) => (b.onclick = () => { x.color = b.dataset.color; paint(); }));
+      q("hm-color").onchange = (e) => { x.color = e.target.value.toUpperCase(); paint(); };
+      document.querySelectorAll("[data-m]").forEach((b) => (b.onclick = () => { x.mascot = b.dataset.m; x.img = ""; paint(); }));
+      if (q("hm-noimg")) q("hm-noimg").onclick = () => { x.img = ""; paint(); };
+      q("hm-file").onchange = async (e) => {
+        const f = e.target.files[0];
+        if (!f) return;
+        try { x.img = await circlePicture(f, look(x).tint); paint(); }
+        catch { toast("That picture couldn't be opened. Try a PNG or JPG."); }
+      };
+      if (q("hm-add")) q("hm-add").onclick = () => {
+        const id = HOUSE_IDS.find((i) => !draft.some((y) => y.id === i));
+        const used = draft.map((y) => y.color);
+        draft.push({ id, name: "New house", color: HOUSE_COLORS.find((c) => !used.includes(c)) || "#9246DD", mascot: MASCOT_IDS.find((m) => !draft.some((y) => y.mascot === m)) || "bear", img: "" });
+        sel = id; paint();
+        setTimeout(() => { const n = q("hm-name"); if (n) { n.focus(); n.select(); } }, 30);
+      };
+      if (q("hm-del")) q("hm-del").onclick = () => { draft = draft.filter((y) => y.id !== x.id); sel = draft[0].id; paint(); };
+      q("hm-save").onclick = async () => {
+        const out = draft.map((y) => ({ id: y.id, name: String(y.name).trim().slice(0, 24) || "House", color: y.color, mascot: y.mascot, img: y.img || "" }));
+        const r = await api.hpSaveHouses(code, pin, out);
+        if (!r?.ok) return fail(r);
+        setHouses(out); closeModal(); toast("Houses saved."); load();
+      };
+    }
+    paint();
   }
 
   function showEntries(g, isThis) {
@@ -563,7 +697,7 @@ export function mountHousePoints(ctx, code, pin, host, { onBadPin, isVisible }) 
 async function printView(ctx, code, groupId, wk) {
   const { $app, esc, applyTheme, THEMES, api, toast } = ctx;
   applyTheme(THEMES.STEMstarters);
-  const r = await api.hpAdminGet(code, pinOf(ctx, code), wk || null);
+  const [r] = await Promise.all([api.hpAdminGet(code, pinOf(ctx, code), wk || null), loadHouses(api, code)]);
   if (!r?.ok) { $app.innerHTML = `<div class="center-card card"><h2>${esc(ctx.ERRORS[r?.error] || ctx.ERRORS.network)}</h2></div>`; return; }
   const g = r.groups.find((x) => x.id === groupId);
   if (!g) { $app.innerHTML = `<div class="center-card card"><h2>${esc(HP_ERRORS.group_not_found)}</h2></div>`; return; }

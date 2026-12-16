@@ -712,7 +712,8 @@ body.tv-embed .demo-banner, body.tv-embed #video-wrap { display: none !important
 .tv-prow { display: grid; grid-template-columns: 2.2em 3.4em 8em 1fr 5em; align-items: center; gap: 1.2vw; font-size: 1.5em; }
 .tv-rank { font: 800 1.2em var(--head); color: var(--muted); text-align: center; }
 .tv-hdot { width: 3em; height: 3em; border-radius: 50%; border: .2em solid var(--hc); background: var(--ht); display: grid; place-items: center; }
-.tv-hdot svg { width: 1.7em; height: 1.7em; }
+.tv-hdot { overflow: hidden; }
+.tv-hdot svg, .tv-hdot img { width: 100%; height: 100%; object-fit: cover; }
 .tv-hname { font: 800 1.15em var(--head); }
 .tv-bar { height: 1.2em; border-radius: 999px; background: #efe9f7; overflow: hidden; }
 .tv-bar span { display: block; height: 100%; background: var(--hc); border-radius: 999px; transition: width .6s; }
@@ -739,8 +740,36 @@ body.tv-embed .demo-banner, body.tv-embed #video-wrap { display: none !important
 .tv-card { overflow: hidden; }
 .tv-prow { font-size: 1.3em; grid-template-columns: 2em 2.6em 8em 1fr 5em; }
 .tv-hdot { width: 2.4em; height: 2.4em; }
-.tv-hdot svg { width: 1.4em; height: 1.4em; }
 body.tv-embed .display > .head-block { display: none; }
 .hp-bar .card { flex-direction: row; margin: 0; }
 .hp-maxbar label { margin: 0; flex-direction: row; }
 .hp-bar .hp-weeklabel { font-size: 1.05rem; white-space: nowrap; text-align: center; }
+
+/* ----- House mascots: drawings, uploaded pictures, and the houses editor ----- */
+.hp-mascot { overflow: hidden; }
+.hp-mascot svg, .hp-mascot img { width: 100%; height: 100%; display: block; }
+.hp-mascot img { object-fit: cover; }
+.hp-col-edit { all: unset; cursor: pointer; border-radius: 50%; display: inline-grid; }
+.hp-col-edit:hover .hp-mascot, .hp-col-edit:focus-visible .hp-mascot { transform: scale(1.08); }
+.modal:has(.hp-houses-modal) { max-width: 980px; max-height: calc(100vh - 32px); overflow: auto; }
+.hp-hm { display: grid; grid-template-columns: 220px 1fr; gap: 18px; }
+.hp-hm-list { display: flex; flex-direction: column; gap: 8px; }
+.hp-hm-item { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: 10px; background: #fff; border: 3px solid var(--hc); border-radius: 18px; padding: 6px 10px; font: 800 1.1rem var(--head); }
+.hp-hm-item.on { border-color: #2b2d42; box-shadow: 0 4px 0 #2b2d42; }
+.hp-hm-item .hp-mascot { border-width: 3px; }
+.hp-hm-edit { border: 4px solid var(--hc); border-radius: 24px; padding: 16px 18px; display: flex; flex-direction: column; gap: 14px; background: #fff; }
+.hp-hm-top { display: flex; gap: 18px; align-items: center; }
+.hp-hm-top .stack { flex: 1; gap: 8px; }
+.hp-hm-name { display: flex; flex-direction: column; gap: 4px; }
+.hp-hm-colors { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; }
+.hp-sw { width: 34px; height: 34px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 2px rgba(43,45,66,.18); cursor: pointer; padding: 0; }
+.hp-sw.on { border-color: #2b2d42; box-shadow: 0 0 0 3px #F8C631; }
+.hp-sw-any { display: inline-flex !important; flex-direction: row !important; align-items: center; gap: 6px; font-size: .85rem; font-weight: 600; border: 2px dashed #a9a6b8; border-radius: 999px; padding: 2px 4px 2px 12px; }
+.hp-sw-any input { width: 34px; height: 28px; border: 0; padding: 0; background: none; cursor: pointer; }
+.hp-hm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 8px; margin-top: 6px; }
+.hp-hm-m { all: unset; box-sizing: border-box; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px; border-radius: 14px; border: 3px solid transparent; font-size: .75rem; font-weight: 600; }
+.hp-hm-m svg { width: 58px; height: 58px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 3px #ece8f2; }
+.hp-hm-m:hover svg { box-shadow: 0 0 0 3px var(--hc); }
+.hp-hm-m.on { border-color: #2b2d42; background: #fffdf3; }
+@media (max-width: 720px) { .hp-hm { grid-template-columns: 1fr; } .hp-hm-list { flex-direction: row; flex-wrap: wrap; } }
+.hp-hm-top label.btn { display: inline-flex; flex-direction: row; align-items: center; }
