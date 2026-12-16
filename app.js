@@ -1,10 +1,14 @@
 import { CONFIG } from "./config.js";
+import { renderPoints, livePointsApi, demoPointsApi, mountHousePoints } from "./points.js";
+import { renderScreen, liveScreenApi, demoScreenApi, mountScreenTab } from "./screen.js";
 
 /* =====================================================================
    Dismissal Magic — one page, three screens:
      /               → home (create a school / enter a code)
      /CODE           → classroom screen
      /CODE/admin     → School Dashboard (PIN)
+     /CODE/points…   → House Points (see points.js)
+     /CODE/screen    → hallway TV (see screen.js)
    ===================================================================== */
 
 const $app = document.getElementById("app");
@@ -49,7 +53,13 @@ function route() {
   if (DEMO_ROUTE) return { demo: true, view: (parts[1] || "").toLowerCase() };
   if (!code && parts[0]) {
     const c = extractCode("/" + parts[0]);
-    if (c) { code = c; admin = admin || /^admin$/i.test(parts[1] || ""); }
+    if (c) {
+      code = c; admin = admin || /^admin$/i.test(parts[1] || "");
+      // /CODE/points, /CODE/points/admin, /CODE/points/<group>, /CODE/points/print/<group>
+      // /CODE/screen — the hallway TV
+      if (/^screen$/i.test(parts[1] || "")) return { code, screen: true };
+      if (/^points$/i.test(parts[1] || "")) return { code, points: true, pview: parts[2] || "", pid: parts[3] || "", week: params.get("w") || "" };
+    }
   }
   // /account — sign in and "My schools" (checked before the #hash, which may hold a sign-in token)
   if (!code && /^account$/i.test(parts[0] || "")) return { account: true, next: params.get("next") || "" };
@@ -59,7 +69,7 @@ function route() {
   const owner = !code && /^owner$/i.test(parts[0] || "");
   return { code, admin, owner };
 }
-function go(path) { history.pushState({}, "", path); boot(); }
+function go(path, replace = false) { history[replace ? "replaceState" : "pushState"]({}, "", path); boot(); }
 window.addEventListener("popstate", () => boot());
 // Installable app ("Add to Home Screen" / "Install Dismissal Magic").
 if ("serviceWorker" in navigator && location.protocol === "https:") {
@@ -562,6 +572,7 @@ async function makeSupabaseApi() {
     addAdmin: (code, email) => rpc("bus_add_admin", { p_code: code, p_email: email }),
     removeAdmin: (code, email) => rpc("bus_remove_admin", { p_code: code, p_email: email }),
     schoolAccess: (code) => rpc("bus_school_access", { p_code: code }),
+    ...livePointsApi(rpc), ...liveScreenApi(rpc),
     // Stripe: returns { ok, url } to send the owner to checkout or the billing portal.
     async billing(action, code) {
       const { data, error } = await sb.functions.invoke("dm-billing", { body: { action, code } });
@@ -744,8 +755,12 @@ async function boot() {
   closeModal();
   if (!api) api = DEMO ? makeDemoApi() : await makeSupabaseApi().catch((e) => { console.error(e); return null; });
   if (!api) { $app.innerHTML = `<div class="center-card card"><h2>Couldn't load</h2><p>Check your internet connection and refresh.</p></div>`; return; }
+  if (DEMO && !api.hpHouses) Object.assign(api, demoPointsApi(store, (c, p) => api.checkPin(c, p)));
+  if (DEMO && !api.screenGet) Object.assign(api, demoScreenApi(store, (c, p) => api.checkPin(c, p), (c) => api.getSchool(c)));
   const r = route();
   if (r.demo) return renderDemo(r.view);
+  if (r.points) return renderPoints(pointsCtx(), r);
+  if (r.screen) return renderScreen(pointsCtx(), r.code);
   if (r.account) return renderAccount(r.next);
   if (r.owner) return renderOwner();
   if (!r.code) {
@@ -756,6 +771,15 @@ async function boot() {
   }
   if (r.admin) return renderAdmin(r.code);
   return renderDisplay(r.code);
+}
+
+// What House Points (points.js) borrows from this file.
+function pointsCtx() {
+  return {
+    $app, api, store, sess, esc, headBlock, applyTheme, THEMES, ERRORS, demoBanner,
+    openModal, closeModal, confirmModal, toast, go, parseVideo, getSchool: (c) => api.getSchool(c),
+    setCleanup: (fn) => { cleanup = fn; },
+  };
 }
 
 function demoBanner() {
@@ -1443,7 +1467,24 @@ function renderAdmin(code) {
 function adminPanel(code, pin) {
   let school = null;
   let busy = false;
-  const signOut = () => { sess.del("buspin:" + code); store.del("buspin:" + code); feed.stop(); renderAdmin(code); };
+  // The Dashboard has tabs: Dismissal, House Points, School screen. One sign-in covers all of them.
+  // (The practice school at /demo keeps just Dismissal.)
+  const TABS = DEMO_ROUTE ? [["dismissal", "Dismissal"]]
+    : [["dismissal", "Dismissal"], ["points", "House Points"], ["screen", "School screen"]].filter(([id]) => (id !== "points" || api.hpAdminGet) && (id !== "screen" || api.screenAdminGet));
+  let tab = sess.get("dmtab:" + code) || "dismissal";
+  if (!TABS.some(([id]) => id === tab)) tab = "dismissal";
+  const mounted = {};
+  const stopAll = () => { feed.stop(); Object.values(mounted).forEach((m) => m?.stop?.()); };
+  const signOut = () => { sess.del("buspin:" + code); store.del("buspin:" + code); stopAll(); renderAdmin(code); };
+  const badPin = () => { alert(ERRORS.bad_pin + " Please sign in again."); signOut(); };
+  function showTab(t) {
+    tab = t; sess.set("dmtab:" + code, t);
+    document.querySelectorAll("#dash-tabs [role=tab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === t)));
+    TABS.forEach(([id]) => { const el = document.getElementById("tab-" + id); if (el) el.hidden = id !== t; });
+    if (t === "points" && !mounted.points) mounted.points = mountHousePoints(pointsCtx(), code, pin, document.getElementById("tab-points"), { onBadPin: badPin, isVisible: () => tab === "points" });
+    else if (t === "screen" && !mounted.screen) mounted.screen = mountScreenTab(pointsCtx(), code, pin, document.getElementById("tab-screen"), { onBadPin: badPin, isVisible: () => tab === "screen" });
+    else mounted[t]?.refresh?.();
+  }
 
   const feed = liveSchool(code, (s, err) => {
     if (err) { setStatus("offline"); return; }
@@ -1451,10 +1492,10 @@ function adminPanel(code, pin) {
     setStatus("live");
     if (!school) rememberSchool(code, s.settings.name);
     school = s;
-    if (!document.getElementById("admin-root")) { shell(); loadCount(); loadAccess(); }
+    if (!document.getElementById("admin-root")) { shell(); loadCount(); loadAccess(); showTab(tab); }
     draw();
   });
-  cleanup = () => feed.stop();
+  cleanup = () => stopAll();
 
   function setStatus(s) {
     const el = document.getElementById("live-dot");
@@ -1526,6 +1567,9 @@ function adminPanel(code, pin) {
             <button class="btn small light" id="a-settings">Settings</button>
             <button class="btn small light" id="a-out">Sign out</button>
           </div>` })}
+        ${TABS.length > 1 ? `<nav class="dash-tabs" id="dash-tabs" role="tablist" aria-label="Dashboard sections">${TABS.map(([id, label]) =>
+          `<button class="dash-tab" role="tab" data-tab="${id}" aria-controls="tab-${id}" aria-selected="${id === tab}">${label}</button>`).join("")}</nav>` : ""}
+        <div id="tab-dismissal" role="tabpanel">
         <section class="access-strip" id="access-strip" hidden></section>
         <section class="magic-strip" id="magic-strip" aria-live="polite"></section>
         <section class="group-bar" id="group-bar"></section>
@@ -1534,12 +1578,15 @@ function adminPanel(code, pin) {
           <div class="row spread"><h2>Today</h2><button class="btn small danger" id="a-reset">Reset for a new day</button></div>
           <ol class="log" id="log"></ol>
         </section>
+        </div>
+        ${TABS.filter(([id]) => id !== "dismissal").map(([id]) => `<div id="tab-${id}" role="tabpanel" class="dash-panel" hidden></div>`).join("")}
       </div>`;
+    document.querySelectorAll("#dash-tabs [role=tab]").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
     document.getElementById("a-out").onclick = signOut;
     // Owners go back to My schools; backups without an account go to the home page.
     const homeBtn = document.getElementById("a-home");
     api.getUser().then((u) => { if (u && homeBtn) homeBtn.textContent = "← My schools"; });
-    homeBtn.onclick = async () => { const u = await api.getUser(); feed.stop(); go(u ? "/account" : "/"); };
+    homeBtn.onclick = async () => { const u = await api.getUser(); stopAll(); go(u ? "/account" : "/"); };
     if (DEMO_ROUTE) {
       // Practice school: no sharing or signing out; "home" goes back to the demo page.
       document.getElementById("a-share").hidden = true;
@@ -1558,7 +1605,7 @@ function adminPanel(code, pin) {
     let who = {}; // if the database isn't updated yet (!ok), keep showing Settings
     (api.amAdmin ? api.amAdmin(code) : Promise.resolve({ admin: true })).then((w) => { who = w || {}; if (who.admin || who.legacy || !who.ok) setBtn.hidden = false; }).catch(() => {});
     setBtn.onclick = () => {
-      feed.stop();
+      stopAll();
       openSettings(code, school, { pin, canDelete: !!(who.owner || who.legacy), onDone: (p) => adminPanel(code, p || pin), onCancel: () => adminPanel(code, pin) });
     };
   }
@@ -1720,7 +1767,10 @@ function loadYouTubeApi() {
 function renderDisplay(code) {
   const groupKey = "busgroup:" + code;
   let school = null;
-  let group = store.get(groupKey);
+  // The hallway TV (/CODE/screen) opens this page as /CODE?g=<group>&tv=1 and starts it right away.
+  const tvGroup = new URLSearchParams(location.search).get("g");
+  let group = tvGroup || store.get(groupKey);
+  document.body.classList.toggle("tv-embed", !!tvGroup && new URLSearchParams(location.search).has("tv"));
   let started = false;
   let lastSeq = null, lastDay = null;
   const queue = [];
@@ -1740,7 +1790,8 @@ function renderDisplay(code) {
     school = s;
     applyTheme(s.settings.theme);
     document.title = s.settings.name;
-    if (group && group !== "all" && !s.settings.groups.some((g) => g.id === group)) group = null;
+    if (group && group !== "all" && !s.settings.groups.some((g) => g.id === group)) group = tvGroup ? "all" : null;
+    if (!started && tvGroup) { start(); return; }
     if (!started) { if (!document.getElementById("start-screen")) startScreen(); return; }
     detectNewCalls();
     draw();
@@ -1767,13 +1818,16 @@ function renderDisplay(code) {
       group = b.dataset.pick;
       store.set(groupKey, group);
       unlockAudio();
-      requestWake();
-      started = true;
-      const st = liveState(school.state);
-      lastSeq = st.seq; lastDay = st.day;
-      shell();
-      draw();
+      start();
     }));
+  }
+  function start() {
+    requestWake();
+    started = true;
+    const st = liveState(school.state);
+    lastSeq = st.seq; lastDay = st.day;
+    shell();
+    draw();
   }
 
   async function requestWake() {
@@ -2156,6 +2210,7 @@ function confirmModal(text, okLabel, onOk) {
   document.getElementById("m-ok").onclick = () => { closeModal(); onOk(); };
 }
 function toast(msg) {
+  document.querySelectorAll(".toast").forEach((x) => x.remove()); // one at a time
   const t = document.createElement("div");
   t.className = "toast";
   t.textContent = msg;
